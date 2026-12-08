@@ -1,5 +1,4 @@
 package com.example.alicehomeauto
-
 import android.R
 import android.app.Activity
 import android.os.Bundle
@@ -22,7 +21,6 @@ import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
 import android.text.InputType
-
 class MainActivity : Activity() {
 
     private val bg = Color.rgb(7, 14, 29)
@@ -34,7 +32,6 @@ class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
     private lateinit var nav: LinearLayout
-
     private val executor = Executors.newSingleThreadExecutor()
     private val prefs by lazy {
         getSharedPreferences("alice_home_auto", MODE_PRIVATE)
@@ -42,6 +39,7 @@ class MainActivity : Activity() {
 
     private var page = 0
     private var loading = false
+    private var scenariosLoading = false
 
     private var token: String
         get() = prefs.getString("oauth_token", "") ?: ""
@@ -57,6 +55,12 @@ class MainActivity : Activity() {
         var busy: Boolean = false
     )
 
+    data class SmartScenario(
+        val id: String,
+        val name: String,
+        var isActive: Boolean = false
+    )
+
     private val devices = mutableListOf(
         SmartDevice("Свет комната Динар", "29308ff5-047c-42e8-8dc3-c2ea7b7f2573"),
         SmartDevice("Ворота", "35e9c2b0-a34d-492a-a888-142ce211db67"),
@@ -66,24 +70,23 @@ class MainActivity : Activity() {
         SmartDevice("Свет", "f271d205-56ce-4175-a20a-00a941b400d2"),
         SmartDevice("Калитка", "febedb63-8135-44ca-8f7e-cc825f0f6647")
     )
-
     private val selected = devices.map { it.id }.toMutableSet()
 
-    private val scenarios = linkedMapOf(
-        "Доброе утро" to "☀️",
-        "Выключить всё" to "🌙",
-        "Ушёл из дома" to "🚪",
-        "Вечер" to "🌆",
-        "Ночной режим" to "🌙"
-    )
+    private val scenarios = mutableListOf<SmartScenario>()
+    private val selectedScenarios = mutableSetOf<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
         window.navigationBarColor = Color.rgb(4, 8, 17)
+        selected.clear()
+        selected.addAll(prefs.getStringSet("selected_devices", devices.map { it.id }.toSet()) ?: emptySet())
+        selectedScenarios.addAll(prefs.getStringSet("selected_scenarios", emptySet()) ?: emptySet())
         showApp()
-
-        if (token.isBlank()) showTokenDialog() else refreshDevices()
+        if (token.isBlank()) showTokenDialog() else {
+            refreshDevices()
+            refreshScenarios()
+        }
     }
 
     override fun onDestroy() {
@@ -91,21 +94,25 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    // ---------------- UI ----------------
+    private fun saveSelections() {
+        prefs.edit()
+            .putStringSet("selected_devices", selected.toSet())
+            .putStringSet("selected_scenarios", selectedScenarios.toSet())
+            .apply()
+    }
 
+    // ---------------- UI ----------------
     private fun showApp() {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
             setPadding(dp(18), dp(12), dp(18), dp(8))
         }
-
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(2), dp(8), dp(2), dp(20))
         }
-
         val logo = TextView(this).apply {
             text = "⌂"
             textSize = 34f
@@ -114,7 +121,6 @@ class MainActivity : Activity() {
             background = gradient(Color.rgb(29, 51, 91), Color.rgb(15, 29, 54), 22)
         }
         header.addView(logo, LinearLayout.LayoutParams(dp(62), dp(62)))
-
         val brand = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(13), 0, 0, 0)
@@ -122,9 +128,11 @@ class MainActivity : Activity() {
         brand.addView(label("ALICE HOME", 20f, white, true))
         brand.addView(label("SMART CONTROL SYSTEM", 11f, muted))
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
-
         val online = label("● ONLINE", 13f, Color.rgb(48, 220, 151), true)
-        online.setOnClickListener { refreshDevices() }
+        online.setOnClickListener {
+            refreshDevices()
+            refreshScenarios()
+        }
         header.addView(online)
         root.addView(header)
 
@@ -135,7 +143,6 @@ class MainActivity : Activity() {
             addView(content)
         }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-
         nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -146,7 +153,6 @@ class MainActivity : Activity() {
         root.addView(nav, LinearLayout.LayoutParams(-1, dp(78)).apply {
             topMargin = dp(8)
         })
-
         setContentView(root)
         root.setOnApplyWindowInsetsListener { view, insets ->
             view.setPadding(
@@ -181,7 +187,6 @@ class MainActivity : Activity() {
         space(3)
         content.addView(label("Управляй своим домом в одно касание", 13f, muted))
         space(22)
-
         val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         stats.addView(
             statCard("ϟ", "Устройства", "${selected.size}", "Выбрано"),
@@ -192,20 +197,22 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, dp(145), 1f)
         )
         content.addView(stats)
-
         space(25)
         content.addView(label("⚡  МОИ УСТРОЙСТВА", 14f, muted, true))
         space(12)
-
         if (selected.isEmpty()) {
             content.addView(label("Устройства пока не выбраны. Открой настройки.", 14f, muted))
         }
         devices.filter { it.id in selected }.forEach { deviceCard(it) }
-
         space(15)
         content.addView(label("ИЗБРАННЫЕ СЦЕНАРИИ", 13f, muted, true))
         space(12)
-        scenarios.entries.take(3).forEach { scenarioCard(it.key, it.value) }
+        val favorites = scenarios.filter { it.id in selectedScenarios }
+        if (favorites.isEmpty()) {
+            content.addView(label("Выбери сценарии на вкладке «Сценарии».", 13f, muted))
+        } else {
+            favorites.forEach { scenarioCard(it) }
+        }
         space(15)
     }
 
@@ -213,9 +220,53 @@ class MainActivity : Activity() {
         content.addView(label("АВТОМАТИЗАЦИЯ", 12f, muted))
         space(4)
         content.addView(label("Сценарии", 30f, white, true))
-        content.addView(label("Запускай готовые сценарии одним нажатием", 13f, muted))
-        space(22)
-        scenarios.forEach { (name, icon) -> scenarioCard(name, icon) }
+        content.addView(label("Выбирай избранные и запускай одним нажатием", 13f, muted))
+        space(12)
+        val refresh = Button(this).apply {
+            text = if (scenariosLoading) "Загружаем..." else "Обновить список сценариев"
+            isEnabled = !scenariosLoading
+            setOnClickListener { refreshScenarios() }
+        }
+        content.addView(refresh, LinearLayout.LayoutParams(-1, -2))
+        space(14)
+        if (scenariosLoading) {
+            content.addView(label("Получаем сценарии из Яндекса…", 14f, muted))
+        } else if (scenarios.isEmpty()) {
+            content.addView(label("Сценарии не найдены. Проверь OAuth-токен и обнови список.", 14f, muted))
+        } else {
+            content.addView(label("ОТМЕТЬ СЦЕНАРИИ ДЛЯ БЫСТРОГО ДОСТУПА", 12f, muted, true))
+            space(8)
+            scenarios.forEach { scenario ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(12), dp(7), dp(12), dp(7))
+                    background = borderedCard(16)
+                }
+                val check = CheckBox(this).apply {
+                    text = scenario.name
+                    textSize = 14f
+                    setTextColor(white)
+                    buttonTintList = ColorStateList.valueOf(blue)
+                    isChecked = scenario.id in selectedScenarios
+                    setOnCheckedChangeListener { _, checked ->
+                        if (checked) selectedScenarios.add(scenario.id) else selectedScenarios.remove(scenario.id)
+                        saveSelections()
+                    }
+                }
+                row.addView(check, LinearLayout.LayoutParams(0, -2, 1f))
+                val run = Button(this).apply {
+                    text = if (scenario.isActive) "▶" else "—"
+                    contentDescription = "Запустить ${scenario.name}"
+                    isEnabled = scenario.isActive
+                    setOnClickListener { runScenario(scenario) }
+                }
+                row.addView(run, LinearLayout.LayoutParams(dp(58), dp(46)))
+                content.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                    bottomMargin = dp(9)
+                })
+            }
+        }
     }
 
     private fun settingsPage() {
@@ -226,7 +277,6 @@ class MainActivity : Activity() {
         space(22)
         content.addView(label("МОИ УСТРОЙСТВА", 13f, muted, true))
         space(12)
-
         devices.forEach { device ->
             val check = CheckBox(this).apply {
                 text = device.name
@@ -236,6 +286,7 @@ class MainActivity : Activity() {
                 isChecked = device.id in selected
                 setOnCheckedChangeListener { _, checked ->
                     if (checked) selected.add(device.id) else selected.remove(device.id)
+                    saveSelections()
                 }
             }
             val row = LinearLayout(this).apply {
@@ -248,33 +299,31 @@ class MainActivity : Activity() {
                 bottomMargin = dp(9)
             })
         }
-
         space(20)
         content.addView(label("ПОДКЛЮЧЕНИЕ", 13f, muted, true))
         space(12)
-
         val tokenButton = Button(this).apply {
             text = "Настроить OAuth-токен"
             setOnClickListener { showTokenDialog() }
         }
         content.addView(tokenButton, LinearLayout.LayoutParams(-1, -2))
-
         val refreshButton = Button(this).apply {
-            text = "Обновить устройства"
-            setOnClickListener { refreshDevices() }
+            text = "Обновить устройства и сценарии"
+            setOnClickListener {
+                refreshDevices()
+                refreshScenarios()
+            }
         }
         content.addView(refreshButton, LinearLayout.LayoutParams(-1, -2))
-
         space(20)
         content.addView(label("ИНФОРМАЦИЯ", 13f, muted, true))
         space(12)
-        content.addView(infoCard("Версия приложения", "Alice Home Auto 1.0"))
+        content.addView(infoCard("Версия приложения", "Alice Home Auto 1.1"))
         content.addView(infoCard("Платформа", "Android"))
         content.addView(infoCard("Интеграция", "Яндекс Smart Home API"))
     }
 
     // ---------------- DEVICE CARDS ----------------
-
     private fun deviceColor(device: SmartDevice): Int {
         return when {
             device.name.contains("Свет") -> Color.rgb(40, 125, 255)
@@ -294,11 +343,9 @@ class MainActivity : Activity() {
                 57 + Color.blue(accent) / 12
             )
         } else card
-
         val stroke = if (enabled) {
             Color.argb(150, Color.red(accent), Color.green(accent), Color.blue(accent))
         } else Color.rgb(39, 57, 91)
-
         return GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(fill, card)
@@ -317,7 +364,6 @@ class MainActivity : Activity() {
             background = deviceCardBackground(accent, device.enabled)
             elevation = dp(if (device.enabled) 5 else 2).toFloat()
         }
-
         val icon = TextView(this).apply {
             text = when {
                 device.name.contains("Свет") -> "💡"
@@ -332,14 +378,12 @@ class MainActivity : Activity() {
             background = gradient(Color.rgb(35, 57, 91), Color.rgb(24, 39, 68), 50)
         }
         row.addView(icon, LinearLayout.LayoutParams(dp(60), dp(60)))
-
         val info = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), 0, dp(4), 0)
         }
         info.addView(label(device.name, 15f, white, true))
-
         val status = when {
             device.busy -> "Выполняется команда..."
             !device.supported -> "Нет поддержки переключателя"
@@ -348,7 +392,6 @@ class MainActivity : Activity() {
         }
         info.addView(label(status, 12f, if (device.enabled) accent else muted))
         row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
-
         if (device.supported) {
             val toggle = Switch(this).apply {
                 isChecked = device.enabled
@@ -363,42 +406,34 @@ class MainActivity : Activity() {
                 )
                 scaleX = 1.12f
                 scaleY = 1.12f
-                setOnCheckedChangeListener { _, checked ->
-                    controlDevice(device, checked)
-                }
+                setOnCheckedChangeListener { _, checked -> controlDevice(device, checked) }
             }
             row.addView(toggle)
         }
-
         content.addView(row, LinearLayout.LayoutParams(-1, dp(88)).apply {
             bottomMargin = dp(11)
         })
     }
 
     // ---------------- YANDEX API ----------------
-
     private fun apiRequest(method: String, path: String, body: JSONObject? = null): JSONObject {
         val connection = URL("https://api.iot.yandex.net/v1.0$path")
             .openConnection() as HttpURLConnection
-
         try {
             connection.requestMethod = method
             connection.connectTimeout = 15000
             connection.readTimeout = 15000
             connection.setRequestProperty("Authorization", "Bearer $token")
             connection.setRequestProperty("Content-Type", "application/json")
-
             if (body != null) {
                 connection.doOutput = true
                 OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use {
                     it.write(body.toString())
                 }
             }
-
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val response = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
-
             if (code !in 200..299) throw Exception("HTTP $code: $response")
             return JSONObject(response)
         } finally {
@@ -413,16 +448,13 @@ class MainActivity : Activity() {
         }
         if (loading) return
         loading = true
-
         Toast.makeText(this, "Обновляем устройства...", Toast.LENGTH_SHORT).show()
-
         executor.execute {
             try {
                 devices.forEach { device ->
                     val response = apiRequest("GET", "/devices/${device.id}")
                     val capabilities = response.optJSONArray("capabilities") ?: JSONArray()
                     var found = false
-
                     for (i in 0 until capabilities.length()) {
                         val capability = capabilities.getJSONObject(i)
                         if (capability.optString("type") == "devices.capabilities.on_off") {
@@ -437,7 +469,6 @@ class MainActivity : Activity() {
                     }
                     if (!found) device.supported = false
                 }
-
                 runOnUiThread {
                     loading = false
                     render()
@@ -458,11 +489,9 @@ class MainActivity : Activity() {
             return
         }
         if (device.busy) return
-
         val previous = device.enabled
         device.busy = true
         render()
-
         executor.execute {
             try {
                 val action = JSONObject().apply {
@@ -476,18 +505,12 @@ class MainActivity : Activity() {
                     put("id", device.id)
                     put("actions", JSONArray().put(action))
                 }
-                val body = JSONObject().apply {
-                    put("devices", JSONArray().put(deviceJson))
-                }
-
+                val body = JSONObject().apply { put("devices", JSONArray().put(deviceJson)) }
                 val result = apiRequest("POST", "/devices/actions", body)
                 val resultDevices = result.optJSONArray("devices")
-                if (result.optString("status") != "ok" ||
-                    resultDevices == null || resultDevices.length() == 0
-                ) {
+                if (result.optString("status") != "ok" || resultDevices == null || resultDevices.length() == 0) {
                     throw Exception("Яндекс не подтвердил команду")
                 }
-
                 val capabilities = resultDevices.getJSONObject(0).optJSONArray("capabilities")
                 var done = false
                 if (capabilities != null) {
@@ -498,16 +521,11 @@ class MainActivity : Activity() {
                     }
                 }
                 if (!done) throw Exception("Команда не выполнена")
-
                 device.enabled = enabled
                 runOnUiThread {
                     device.busy = false
                     render()
-                    Toast.makeText(
-                        this,
-                        "${device.name}: ${if (enabled) "включено" else "выключено"}",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    Toast.makeText(this, "${device.name}: ${if (enabled) "включено" else "выключено"}", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
                 device.enabled = previous
@@ -520,8 +538,83 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------------- TOKEN ----------------
+    // ---------------- YANDEX SCENARIOS ----------------
+    private fun refreshScenarios() {
+        if (token.isBlank()) {
+            showTokenDialog()
+            return
+        }
+        if (scenariosLoading) return
+        scenariosLoading = true
+        if (page == 1) render()
+        executor.execute {
+            try {
+                val response = apiRequest("GET", "/user/info")
+                val user = response.optJSONObject("user")
+                val scenarioArray = user?.optJSONArray("scenarios")
+                    ?: response.optJSONArray("scenarios")
+                    ?: JSONArray()
+                val loaded = mutableListOf<SmartScenario>()
+                for (i in 0 until scenarioArray.length()) {
+                    val item = scenarioArray.optJSONObject(i) ?: continue
+                    val id = item.optString("id").ifBlank { item.optString("scenario_id") }
+                    val name = item.optString("name").ifBlank { item.optString("title") }
+                    if (id.isNotBlank() && name.isNotBlank()) {
+                        loaded.add(SmartScenario(id, name, item.optBoolean("is_active", false)))
+                    }
+                }
+                runOnUiThread {
+                    scenarios.clear()
+                    scenarios.addAll(loaded)
+                    val validIds = scenarios.map { it.id }.toSet()
+                    selectedScenarios.retainAll(validIds)
+                    saveSelections()
+                    scenariosLoading = false
+                    render()
+                    Toast.makeText(
+                        this,
+                        if (loaded.isEmpty()) "Яндекс не вернул сценарии" else "Сценариев найдено: ${loaded.size}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    scenariosLoading = false
+                    render()
+                    Toast.makeText(this, "Не удалось загрузить сценарии: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
 
+    private fun runScenario(scenario: SmartScenario) {
+        if (token.isBlank()) {
+            showTokenDialog()
+            return
+        }
+        if (!scenario.isActive) {
+            Toast.makeText(this, "Этот сценарий неактивен в Яндексе и не может быть запущен", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(this, "Запускаем: ${scenario.name}", Toast.LENGTH_SHORT).show()
+        executor.execute {
+            try {
+                // По документации Яндекса POST для запуска сценария отправляется без тела запроса.
+                val result = apiRequest("POST", "/scenarios/${scenario.id}/actions")
+                val status = result.optString("status")
+                if (status.isNotBlank() && status != "ok") throw Exception(result.toString())
+                runOnUiThread {
+                    Toast.makeText(this, "Сценарий запущен: ${scenario.name}", Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Ошибка запуска сценария: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    // ---------------- TOKEN ----------------
     private fun showTokenDialog() {
         val input = EditText(this).apply {
             hint = "Вставь OAuth-токен"
@@ -532,20 +625,15 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = borderedCard(12)
         }
-
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(10), dp(20), 0)
             addView(input, LinearLayout.LayoutParams(-1, dp(55)))
             addView(
-                label(
-                    "Токен используется приложением для доступа к Яндексу. Не передавай его другим.",
-                    12f, muted
-                ),
+                label("Токен используется приложением для доступа к Яндексу. Не передавай его другим.", 12f, muted),
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
             )
         }
-
         android.app.AlertDialog.Builder(this)
             .setTitle("Подключение Яндекса")
             .setMessage("Введи OAuth-токен с разрешениями iot:view и iot:control.")
@@ -555,6 +643,7 @@ class MainActivity : Activity() {
                 if (value.isNotBlank()) {
                     token = value
                     refreshDevices()
+                    refreshScenarios()
                 } else {
                     Toast.makeText(this, "Токен не введён", Toast.LENGTH_SHORT).show()
                 }
@@ -563,37 +652,7 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // ---------------- SCENARIOS ----------------
-
-    private fun scenarioCard(name: String, icon: String) {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(17), 0, dp(17), 0)
-            background = borderedCard(19)
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                Toast.makeText(
-                    this@MainActivity,
-                    "Сценарии подключим следующим этапом: $name",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-        }
-        row.addView(label(icon, 25f, blue))
-        row.addView(
-            label(name, 15f, white, true),
-            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(15) }
-        )
-        row.addView(label("›", 28f, muted))
-        content.addView(row, LinearLayout.LayoutParams(-1, dp(66)).apply {
-            bottomMargin = dp(10)
-        })
-    }
-
     // ---------------- COMMON UI ----------------
-
     private fun statCard(icon: String, title: String, value: String, subtitle: String): View {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -617,16 +676,13 @@ class MainActivity : Activity() {
         }
         box.addView(label(title, 14f, white, true))
         box.addView(label(value, 12f, muted))
-        box.layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-            bottomMargin = dp(9)
-        }
+        box.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) }
         return box
     }
 
     private fun addNav(icon: String, title: String, index: Int) {
         val active = page == index
         val accent = if (active) blue else muted
-
         val item = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -639,7 +695,6 @@ class MainActivity : Activity() {
                 }
             }
         }
-
         val iconView = TextView(this).apply {
             text = icon
             textSize = 27f
@@ -647,7 +702,6 @@ class MainActivity : Activity() {
             setTextColor(accent)
         }
         item.addView(iconView, LinearLayout.LayoutParams(-1, dp(37)))
-
         val titleView = TextView(this).apply {
             text = title
             textSize = 12f
@@ -656,15 +710,11 @@ class MainActivity : Activity() {
             setTypeface(null, Typeface.BOLD)
         }
         item.addView(titleView, LinearLayout.LayoutParams(-1, dp(22)))
-
         val indicator = View(this).apply {
             background = shape(blue, 10)
             visibility = if (active) View.VISIBLE else View.INVISIBLE
         }
-        item.addView(indicator, LinearLayout.LayoutParams(dp(48), dp(3)).apply {
-            topMargin = dp(3)
-        })
-
+        item.addView(indicator, LinearLayout.LayoutParams(dp(48), dp(3)).apply { topMargin = dp(3) })
         nav.addView(item, LinearLayout.LayoutParams(0, -1, 1f))
     }
 
