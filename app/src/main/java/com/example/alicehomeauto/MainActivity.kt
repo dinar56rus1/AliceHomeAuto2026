@@ -830,13 +830,14 @@ private fun showTokenDialog() {
         private fun dp(value: Int): Int {
             return (value * resources.displayMetrics.density).toInt()
         }
-    private fun borderedCard(radius: Int): GradientDrawable {
-        return GradientDrawable().apply {
-            setColor(card)
-            cornerRadius = dp(radius).toFloat()
-            setStroke(dp(1), Color.rgb(39, 57, 91))
+
+        private fun borderedCard(radius: Int): GradientDrawable {
+            return GradientDrawable().apply {
+                setColor(card)
+                cornerRadius = dp(radius).toFloat()
+                setStroke(dp(1), Color.rgb(39, 57, 91))
+            }
         }
-    }
 
     private fun shape(color: Int, radius: Int): GradientDrawable {
         return GradientDrawable().apply {
