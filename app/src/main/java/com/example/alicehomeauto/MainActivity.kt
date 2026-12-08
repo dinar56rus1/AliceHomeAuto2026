@@ -587,6 +587,97 @@ class MainActivity : Activity() {
         }
     }
 
+}
+}
+}
+
+private fun runScenario(scenario: SmartScenario) {
+    if (token.isBlank()) {
+        showTokenDialog()
+        return
+    }
+    if (!scenario.isActive) {
+        Toast.makeText(this, "РС‚РѕС‚ СЃС†РµРЅР°СЂРёР№ РЅРµР°РєС‚РёРІРµРЅ РІ РЇРЅРґРµРєСЃРµ Рё РЅРµ РјРѕР¶РµС‚ Р±С‹С‚СЊ Р·Р°РїСѓС‰РµРЅ", Toast.LENGTH_LONG).show()
+        return
+    }
+    Toast.makeText(this, "Р—Р°РїСѓСЃРєР°РµРј: ${scenario.name}", Toast.LENGTH_SHORT).show()
+    executor.execute {
+        try {
+            // РџРѕ РґРѕРєСѓРјРµРЅС‚Р°С†РёРё РЇРЅРґРµРєСЃР° POST РґР»СЏ Р·Р°РїСѓСЃРєР° СЃС†РµРЅР°СЂРёСЏ РѕС‚РїСЂР°РІР»СЏРµС‚СЃСЏ Р±РµР· С‚РµР»Р° Р·Р°РїСЂРѕСЃР°.
+            val result = apiRequest("POST", "/scenarios/${scenario.id}/actions")
+            val status = result.optString("status")
+            if (status.isNotBlank() && status != "ok") throw Exception(result.toString())
+            runOnUiThread {
+                Toast.makeText(this, "РЎС†РµРЅР°СЂРёР№ Р·Р°РїСѓС‰РµРЅ: ${scenario.name}", Toast.LENGTH_LONG).show()
+            }
+        } catch (e: Exception) {
+            runOnUiThread {
+                Toast.makeText(this, "РћС€РёР±РєР° Р·Р°РїСѓСЃРєР° СЃС†РµРЅР°СЂРёСЏ: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+}
+
+// ---------------- TOKEN ----------------
+private fun showTokenDialog() {
+    val input = EditText(this).apply {
+        hint = "Р’СЃС‚Р°РІСЊ OAuth-С‚РѕРєРµРЅ"
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        setText(token)
+        setTextColor(white)
+        setHintTextColor(muted)
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        background = borderedCard(12)
+    }
+    val container = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(20), dp(10), dp(20), 0)
+
+
+        private fun scenarioCard(scenario: SmartScenario) {
+            val cardView = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(18), dp(16), dp(18), dp(16))
+                background = borderedCard(18)
+            }
+
+            val title = TextView(this).apply {
+                text = scenario.name
+                textSize = 17f
+                setTextColor(white)
+            }
+
+            val status = TextView(this).apply {
+                text = if (scenario.isActive) "● Доступен для запуска"
+                else "○ Неактивен в Яндексе"
+                textSize = 12f
+                setTextColor(muted)
+                setPadding(0, dp(6), 0, dp(12))
+            }
+
+            val launchButton = Button(this).apply {
+                text = if (scenario.isActive) "ЗАПУСТИТЬ СЦЕНАРИЙ"
+                else "СЦЕНАРИЙ НЕАКТИВЕН"
+                isEnabled = scenario.isActive
+                setOnClickListener {
+                    runScenario(scenario)
+                }
+            }
+
+            cardView.addView(title)
+            cardView.addView(status)
+            cardView.addView(
+                launchButton,
+                LinearLayout.LayoutParams(-1, -2)
+            )
+
+            content.addView(
+                cardView,
+                LinearLayout.LayoutParams(-1, -2).apply {
+                    bottomMargin = dp(12)
+                }
+            )
+        }
     private fun runScenario(scenario: SmartScenario) {
         if (token.isBlank()) {
             showTokenDialog()
@@ -736,7 +827,9 @@ class MainActivity : Activity() {
             setStroke(dp(1), Color.rgb(40, 62, 103))
         }
     }
-
+        private fun dp(value: Int): Int {
+            return (value * resources.displayMetrics.density).toInt()
+        }
     private fun borderedCard(radius: Int): GradientDrawable {
         return GradientDrawable().apply {
             setColor(card)
@@ -760,6 +853,4 @@ class MainActivity : Activity() {
         layout.addView(View(this), LinearLayout.LayoutParams(1, dp(height)))
     }
 
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).toInt()
-}
+
